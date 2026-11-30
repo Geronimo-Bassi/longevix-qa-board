@@ -10,6 +10,7 @@ Link: https://geronimo-bassi.github.io/longevix-qa-board/
 2. Tocá **Conectar Trello**. Se abre trello.com: tocá **Allow** y volvés a la página.
 3. Listo. Ves las tarjetas con tu cuenta, y lo que cambies queda con tu nombre en Trello.
 
+- Trello te pide permiso de lectura, escritura y de tu cuenta. El de cuenta hace falta para marcar notificaciones como leídas; si te conectaste antes de este cambio, la página te avisa y te ofrece volver a conectar.
 - El permiso dura 30 días y queda guardado solo en tu navegador. No pasa por ningún servidor nuestro: la página habla directo con Trello.
 - Para cortarlo, tocá **Desconectar**, o en Trello: foto de perfil › Settings › Applications › Revoke.
 - Tu usuario de Trello tiene que ser miembro del tablero.

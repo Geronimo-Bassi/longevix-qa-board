@@ -1245,13 +1245,13 @@
     $("mYes").focus();
   }
   let toastTimer = null;
-  function showToast(html, undo) {
+  function showToast(html, undo, ms) {
     const t = $("toast");
     t.innerHTML = `<span class="tmsg">${html}</span>${undo ? `<button id="tUndo">Deshacer</button>` : ""}<button class="tx" id="tClose" aria-label="Cerrar aviso">${ic("x", 1)}</button>`;
     t.hidden = false;
     clearTimeout(toastTimer);
     const hide = () => { t.hidden = true; clearTimeout(toastTimer); };
-    toastTimer = setTimeout(hide, undo ? 7000 : 4000);
+    toastTimer = setTimeout(hide, ms || (undo ? 7000 : 4000));
     $("tClose").onclick = hide;
     if (undo) $("tUndo").onclick = () => { hide(); undo(); };
   }
@@ -1869,13 +1869,26 @@
     }).join("") : `<p class="meta" style="padding:8px 12px">${notifAll ? "No tenés notificaciones." : "No tenés notificaciones de este tablero."}</p>`;
   }
   // Marks each one as read (3 at a time). A failure doesn't stop the rest; at the end the list is re-read from Trello.
+  // Connections made before the "account" permission was requested can read notifications but not mark them (401).
+  function askNotifPermission() {
+    showToast(`Para marcar notificaciones como leídas, Trello pide un permiso más (tu cuenta). Volvé a conectar y aceptá en Trello. <button id="tReauth">Volver a conectar</button>`, null, 15000);
+    $("tReauth").onclick = reconnect;
+  }
+  async function reconnect() {
+    try { await api("DELETE", `/tokens/${token}`); } catch (e) {} // the old connection stops working right away
+    try { localStorage.removeItem(TOKEN_KEY); } catch (e) {}
+    location.href = authUrl();
+  }
   async function markRead(list, quiet) {
     list.forEach((n) => { n.unread = false; readPending.add(n.id); });
     renderNotifs();
-    const res = await pool(list, 3, (n) => api("PUT", `/notifications/${n.id}`, { unread: "false" }).then(() => null, (e) => e || { code: "?" }));
+    let denied = false;
+    const res = await pool(list, 3, (n) => denied ? Promise.resolve({ code: "unauthorized" }) :
+      api("PUT", `/notifications/${n.id}`, { unread: "false" }).then(() => null, (e) => { if (e && e.code === "unauthorized") denied = true; return e || { code: "?" }; }));
     list.forEach((n) => readPending.delete(n.id));
     const errs = res.filter(Boolean);
     await loadNotifs();
+    if (denied) { askNotifPermission(); return errs.length; }
     if (errs.length && !quiet) showToast(`No se pudieron marcar ${errs.length} de ${list.length} notificaciones como leídas. Tocá «Marcar todas como leídas» de nuevo.<br><span class="meta">Detalle: ${esc(errText(errs[0]))}</span>`);
     return errs.length;
   }
@@ -1923,7 +1936,8 @@
         let bulkErr = null;
         try { await api("POST", "/notifications/all/read"); } catch (e) { bulkErr = e || { code: "?" }; }
         allReadPendingAt = 0;
-        if (bulkErr) {
+        if (bulkErr && bulkErr.code === "unauthorized") { await loadNotifs(); askNotifPermission(); }
+        else if (bulkErr) {
           // Plan B: mark them one by one (the list already holds every unread one, up to 1000).
           console.warn("POST /notifications/all/read falló; se marcan una por una.", bulkErr);
           await markRead(un);
@@ -1945,7 +1959,7 @@
 
   function authUrl() {
     return "https://trello.com/1/authorize?" + new URLSearchParams({
-      expiration: "30days", name: "Longevix QA Board", scope: "read,write", response_type: "token",
+      expiration: "30days", name: "Longevix QA Board", scope: "read,write,account", response_type: "token",
       key: TRELLO_KEY, return_url: location.origin + location.pathname, callback_method: "fragment",
     });
   }
