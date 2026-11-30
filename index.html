@@ -1826,11 +1826,25 @@
     addedMemberToCard: "agregó a alguien en", updateCheckItemStateOnCard: "marcó un ítem en", reactionAdded: "reaccionó en",
     addedToBoard: "te agregó al tablero", makeAdminOfBoard: "te hizo admin de", closeBoard: "cerró el tablero" };
   let notifBusy = false;
+  // Writes still in flight: Trello may answer a read with the old "unread" state until they finish.
+  const readPending = new Set();
+  let allReadPendingAt = 0;
   async function loadNotifs() {
     if (!token || notifBusy) return;
     notifBusy = true;
     try {
-      notifs = (await api("GET", "/members/me/notifications", { limit: 60, fields: "type,date,unread,data,idMemberCreator", memberCreator_fields: "fullName,username" })) || [];
+      // The latest 60 to show, plus every unread one (up to 1000) so the badge and "Marcar todas" cover them all.
+      const q = { fields: "type,date,unread,data,idMemberCreator", memberCreator_fields: "fullName,username" };
+      const [recent, unread] = await Promise.all([
+        api("GET", "/members/me/notifications", { ...q, limit: 60 }),
+        api("GET", "/members/me/notifications", { ...q, limit: 1000, read_filter: "unread" }),
+      ]);
+      const byId = new Map();
+      [...(recent || []), ...(unread || [])].forEach((n) => byId.set(n.id, n));
+      notifs = [...byId.values()].sort((a, b) => new Date(b.date) - new Date(a.date));
+      notifs.forEach((n) => {
+        if (readPending.has(n.id) || (allReadPendingAt && new Date(n.date) <= allReadPendingAt)) n.unread = false;
+      });
       renderNotifs();
     } catch (e) {
       if ($("notifMenu").open) $("nitems").innerHTML = `<p class="meta" style="padding:8px 12px">No se pudieron leer las notificaciones: ${esc(errText(e))}</p>`;
@@ -1854,10 +1868,16 @@
       return `<a href="#" class="nitem ${n.unread ? "unread" : ""}" data-ni="${esc(n.id)}"><b>${esc(by)}</b> ${verb} <span class="ncard">${esc(card.name || (d.board && d.board.name) || "")}</span>${moved}${txt}<div class="meta">${ago(new Date(n.date))}${board}</div></a>`;
     }).join("") : `<p class="meta" style="padding:8px 12px">${notifAll ? "No tenés notificaciones." : "No tenés notificaciones de este tablero."}</p>`;
   }
-  function markRead(list) {
-    list.forEach((n) => (n.unread = false));
+  // Marks each one as read (3 at a time). A failure doesn't stop the rest; at the end the list is re-read from Trello.
+  async function markRead(list, quiet) {
+    list.forEach((n) => { n.unread = false; readPending.add(n.id); });
     renderNotifs();
-    return pool(list, 3, (n) => api("PUT", `/notifications/${n.id}`, { unread: "false" })).catch(() => loadNotifs());
+    const res = await pool(list, 3, (n) => api("PUT", `/notifications/${n.id}`, { unread: "false" }).then(() => true, () => false));
+    list.forEach((n) => readPending.delete(n.id));
+    const failed = res.filter((ok) => !ok).length;
+    await loadNotifs();
+    if (failed && !quiet) showToast(`No se pudieron marcar ${failed} de ${list.length} notificaciones como leídas. Tocá «Marcar todas como leídas» de nuevo.`);
+    return failed;
   }
   $("nitems").onclick = (e) => {
     const a = e.target.closest("[data-ni]");
@@ -1866,7 +1886,7 @@
     const n = notifs.find((x) => x.id === a.dataset.ni);
     if (!n) return;
     $("notifMenu").open = false;
-    if (n.unread) markRead([n]);
+    if (n.unread) markRead([n], true);
     const card = n.data && n.data.card;
     if (card) openCardAnywhere(card);
   };
@@ -1888,11 +1908,30 @@
     const why = !full ? "No se pudo abrir la tarjeta (puede que la hayan borrado)." : full.closed ? "Esa tarjeta está archivada." : "Esa tarjeta es de otro tablero.";
     showToast(`${why} <a href="${link}" target="_blank" rel="noopener">Abrir en Trello</a>`);
   }
-  $("nReadAll").onclick = () => {
+  $("nReadAll").onclick = async () => {
     const un = notifShown().filter((n) => n.unread);
     if (!un.length) return;
-    if (notifAll) { un.forEach((n) => (n.unread = false)); renderNotifs(); api("POST", "/notifications/all/read").catch(() => loadNotifs()); }
-    else markRead(un);
+    const btn = $("nReadAll");
+    btn.disabled = true;
+    btn.textContent = `Marcando ${un.length}…`;
+    try {
+      if (notifAll) {
+        // One call marks every notification on every board.
+        allReadPendingAt = Date.now();
+        un.forEach((n) => (n.unread = false));
+        renderNotifs();
+        let failed = false;
+        try { await api("POST", "/notifications/all/read"); } catch (e) { failed = true; }
+        allReadPendingAt = 0;
+        await loadNotifs();
+        if (failed) showToast("No se pudieron marcar las notificaciones como leídas. Probá de nuevo.");
+      } else {
+        await markRead(un);
+      }
+    } finally {
+      btn.textContent = "Marcar todas como leídas";
+      renderNotifs();
+    }
   };
   $("nAllBoards").onchange = () => {
     notifAll = $("nAllBoards").checked;
