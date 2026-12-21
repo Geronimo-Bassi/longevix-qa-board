@@ -258,8 +258,6 @@
   /* resumen: last 7 days + stuck in Rechequear */
   .kpi.static { cursor: default; }
   .kpi.static:hover { border-color: var(--line); }
-  .days { display: inline-block; min-width: 34px; text-align: center; padding: 1px 8px; border-radius: 999px; font-weight: 600; font-size: 12px; background: var(--chip); }
-  .days.old { background: color-mix(in srgb, var(--danger) 16%, transparent); color: color-mix(in srgb, var(--danger), var(--ink) var(--ink-mix)); }
   .empty .emptyAct { margin-top: 10px; }
   .drawer .desc { white-space: normal; font-size: 13.5px; border-top: 1px solid var(--line); padding-top: 12px; margin-top: 12px; word-wrap: break-word; }
   .ficha { display: grid; grid-template-columns: 150px 1fr; gap: 0; margin: 0; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
@@ -452,8 +450,7 @@
   const CARD_FIELDS = "name,desc,idList,labels,shortUrl,dateLastActivity,closed,pos,idAttachmentCover";
   const ATT_FIELDS = "id,name,mimeType,url,previews,isUpload,bytes,date";
   const COVER_Q = { attachments: "cover", attachment_fields: ATT_FIELDS };
-  const ACT_FILTER = "createCard,copyCard,convertToCardFromCheckItem,commentCard,addLabelToCard";
-  const STALE_DAYS = 3; // Rechequear older than this is flagged in Resumen
+  const ACT_FILTER = "createCard,copyCard,convertToCardFromCheckItem,commentCard";
   const STATE_LABELS = ["FIXED", "Rechequear", "Reportado"];
   const EDIT_LABELS = ["BUG", "MEJORA", "DUDA", "BLOQUEADO", "PARCIAL", "P1", "P2", "P3"];
 
@@ -876,18 +873,15 @@
       `</tbody></table></div><p class="status">Tocá una fila para ver sus tarjetas en la tabla.</p>` : emptyState();
   }
 
-  let weekStats = null; // { created, fixed } over the last 7 days, from the board history
-  const daysSince = (d) => (d ? Math.floor((Date.now() - d) / 86400000) : null);
+  let weekStats = null; // { created } over the last 7 days, from the board history
   function renderSummary() {
     const open = cards.filter((c) => c.tipo !== "Índice");
     // Each KPI opens the table with the matching filters; BUG P1 and Rechequear stand out when > 0.
     const k = (l, v, f, hot) => `<button class="kpi${hot && v ? " hot k-" + hot : ""}" data-f="${esc(JSON.stringify(f))}" ${v ? "" : "disabled"} title="${v ? "Ver en la tabla" : ""}"><div class="v">${v}</div><div class="l">${l}</div></button>`;
     const kStatic = (l, v, title) => `<div class="kpi static" title="${esc(title)}"><div class="v">${v}</div><div class="l">${l}</div></div>`;
     const n = (f) => open.filter(f).length;
-    // Cards waiting for a recheck, oldest first (days since the Rechequear label was added).
-    const rech = open.filter((c) => c.estado === "Rechequear").map((c) => ({ c, d: daysSince(c.labelAdded && c.labelAdded.RECHEQUEAR) }))
-      .sort((a, b) => (b.d ?? -1) - (a.d ?? -1));
-    const stale = rech.filter((x) => x.d !== null && x.d >= STALE_DAYS).length;
+    // Cards waiting for a recheck. (Trello's history doesn't say when a label was added, so no "days in Rechequear".)
+    const rech = open.filter((c) => c.estado === "Rechequear");
     const ws = weekStats;
     $("main").innerHTML = `<div class="kpis">` +
       k("BUG P1", n((c) => c.tipo === "BUG" && c.prio === "P1"), { fTipo: "BUG", fPrio: "P1" }, "p1") +
@@ -902,10 +896,9 @@
       k("Pendientes / Resumen", cards.length - open.length, { fTipo: "Índice" }) +
       `</div><h3 class="sec">Últimos 7 días</h3><div class="kpis">` +
       kStatic("Tarjetas creadas", ws ? ws.created : "…", "Incluye las que después se archivaron.") +
-      kStatic("Pasaron a FIXED", ws ? ws.fixed : "…", "Tarjetas a las que se les puso la etiqueta FIXED en los últimos 7 días.") +
-      `</div><h3 class="sec">Esperando rechequeo${stale ? ` · <span style="color:var(--danger)">${stale} con más de ${STALE_DAYS} días</span>` : ""}</h3>` +
-      (rech.length ? `<div class="hscroll"><table class="matrix"><thead><tr><th>Caso</th><th>Título</th><th>Creada por</th><th class="num">Días en Rechequear</th></tr></thead><tbody>` +
-        rech.map(({ c, d }) => `<tr class="row" tabindex="0" data-id="${esc(c.id)}"><td class="case">${esc(c.caseId)}</td><td>${esc(c.title)}</td><td>${esc(who(c))}</td><td class="num">${d === null ? `<span class="days" title="${ws ? "El cambio es anterior al historial que lee la página" : "Leyendo historial…"}">—</span>` : `<span class="days${d >= STALE_DAYS ? " old" : ""}">${d}</span>`}</td></tr>`).join("") +
+      `</div><h3 class="sec">Esperando rechequeo</h3>` +
+      (rech.length ? `<div class="hscroll"><table class="matrix"><thead><tr><th>Caso</th><th>Título</th><th>Creada por</th></tr></thead><tbody>` +
+        rech.map((c) => `<tr class="row" tabindex="0" data-id="${esc(c.id)}"><td class="case">${esc(c.caseId)}</td><td>${esc(c.title)}</td><td>${esc(who(c))}</td></tr>`).join("") +
         `</tbody></table></div>` : `<p class="meta">No hay tarjetas esperando rechequeo.</p>`) +
       `<h3 class="sec" style="margin-top:22px">Por quién la creó</h3><div class="hscroll"><table class="matrix"><thead><tr><th>Creada por</th><th class="num">BUG</th><th class="num">Duda</th><th class="num">Mejora</th><th class="num">Bloqueado</th><th class="num">Rechequear</th></tr></thead><tbody>` +
       [...new Set(open.map(who))].sort().map((t) => {
@@ -1616,12 +1609,12 @@
     arr.forEach((c) => {
       const a = activityCache.get(c.id);
       if (!a) return;
-      if (c.last && a.seenLast && c.last > a.seenLast) Object.assign(c, { creator: a.creator, created: a.created, labelAdded: a.labelAdded });
+      if (c.last && a.seenLast && c.last > a.seenLast) Object.assign(c, { creator: a.creator, created: a.created });
       else Object.assign(c, a);
     });
     return arr;
   }
-  const emptyAct = () => ({ creator: null, created: null, comments: [], labelAdded: {} });
+  const emptyAct = () => ({ creator: null, created: null, comments: [] });
   // Collect creator + comments from Trello actions, grouped by card id.
   function collect(byCard, a) {
     const id = a.data && a.data.card && a.data.card.id;
@@ -1630,15 +1623,10 @@
     const d = byCard.get(id);
     const who = (a.memberCreator && a.memberCreator.fullName) || "?";
     if (a.type === "commentCard") d.comments.push({ id: a.id, authorId: a.idMemberCreator, author: who, date: new Date(a.date), text: (a.data && a.data.text) || "", edited: !!(a.data && a.data.dateLastEdited) });
-    else if (a.type === "addLabelToCard") {
-      // Latest time each label was added (used for "days in Rechequear" and "moved to FIXED this week").
-      const ln = String((a.data && a.data.label && a.data.label.name) || "").toUpperCase(), t = new Date(a.date);
-      if (ln && (!d.labelAdded[ln] || t > d.labelAdded[ln])) d.labelAdded[ln] = t;
-    }
     else { d.creator = who; d.created = new Date(a.date); }
   }
   function applyActivity(c, d) {
-    const data = { creator: d.creator, created: d.created, comments: d.comments.sort((x, y) => y.date - x.date), labelAdded: d.labelAdded || {}, seenLast: c.last || null };
+    const data = { creator: d.creator, created: d.created, comments: d.comments.sort((x, y) => y.date - x.date), seenLast: c.last || null };
     activityCache.set(c.id, data);
     Object.assign(c, data);
     cards.filter((x) => x.id === c.id && x !== c).forEach((x) => Object.assign(x, data));
@@ -1681,8 +1669,8 @@
     lastByCard = byCard;
     cards.concat(archived).forEach((c) => applyActivity(c, byCard.get(c.id) || emptyAct()));
     const weekAgo = Date.now() - 7 * 86400000;
-    weekStats = { created: 0, fixed: 0 };
-    byCard.forEach((d) => { if (d.created && d.created >= weekAgo) weekStats.created++; if (d.labelAdded.FIXED && d.labelAdded.FIXED >= weekAgo) weekStats.fixed++; });
+    weekStats = { created: 0 };
+    byCard.forEach((d) => { if (d.created && d.created >= weekAgo) weekStats.created++; });
     fillFilters();
     render();
     updateStatus();
